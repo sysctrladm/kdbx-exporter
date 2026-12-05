@@ -1,0 +1,13 @@
+.DS_Store
+/target/
+/build/
+/dist/
+/output/
+__pycache__/
+*.pyc
+*.kdbx
+*.key
+*.keyx
+*.csv
+*.dmg
+*.zip
