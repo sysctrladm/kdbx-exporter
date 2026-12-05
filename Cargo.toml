@@ -1,0 +1,31 @@
+[package]
+name = "kdbx-exporter-engine"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+path = "engine.rs"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+keepass = { version = "=0.18.5", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+xmltree = "0.11"
+base64 = "0.22"
+data-encoding = "2"
+percent-encoding = "2"
+csv = "1"
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+zeroize = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+panic = "unwind"
