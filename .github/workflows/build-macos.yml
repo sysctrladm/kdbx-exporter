@@ -35,6 +35,7 @@ jobs:
           set -euo pipefail
           rustup update stable
           rustup default stable
+          python prepare_keepass.py
           if [[ "$REF_TYPE" == tag ]]; then
             [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             test -f Cargo.lock || { echo 'Commit the Cargo.lock from a successful manual build before tagging.'; exit 1; }
