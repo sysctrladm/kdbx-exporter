@@ -30,7 +30,7 @@ with (app/'Contents/Info.plist').open('wb') as f: plistlib.dump(plist,f)
 # Retain third-party notices from downloaded Rust crates (no Python packages in bundle).
 meta=json.loads(subprocess.check_output(['cargo','metadata','--locked','--format-version','1'],text=True)); notices=resources/'Third-party notices';notices.mkdir(exist_ok=True)
 for pkg in meta['packages']:
-    if pkg['source'] is None: continue
+    if pkg['source'] is None and pkg['name'] != 'keepass': continue
     folder=notices/(pkg['name']+'-'+pkg['version']);folder.mkdir(exist_ok=True)
     (folder/'metadata.txt').write_text(f"{pkg['name']} {pkg['version']}\nLicense: {pkg['license']}\nRepository: {pkg['repository']}\n",encoding='utf-8')
     for candidate in P(pkg['manifest_path']).parent.iterdir():

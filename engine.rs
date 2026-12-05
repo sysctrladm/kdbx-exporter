@@ -52,10 +52,11 @@ struct Extract { active:Vec<Row>, all:Vec<Row>, groups:Vec<Value>, binaries:BTre
 // Copy plaintext from the library's validated entry model into the raw XML. Do
 // not implement inner-stream crypto; reject unmatched protected values below.
 fn hydrate_entry(e:&mut Element, model:&EntryRef<'_>, out:&mut Extract)->Res<()> {
+    let mut seen=std::collections::BTreeSet::new();
     for n in &mut e.children { if let XMLNode::Element(field)=n { if field.name=="String" {
-        let key=text(field,"Key"); let val=field.get_mut_child("Value").ok_or("Missing entry value")?;
+        let key=text(field,"Key"); if !seen.insert(key.clone()){return Err("Duplicate entry field".into())} let val=field.get_mut_child("Value").ok_or("Missing entry value")?;
         let decoded=model.get(&key).ok_or("Unmatched entry field")?;
-        let protected=val.attributes.get("Protected").is_some_and(|v|v.eq_ignore_ascii_case("true"));
+        let protected=val.attributes.get("Protected").is_some_and(|v|v.eq_ignore_ascii_case("true")||v=="1");
         if !protected && val.get_text().map(|v|v.into_owned()).unwrap_or_default()!=decoded {return Err("Entry field mismatch".into())}
         val.children=vec![XMLNode::Text(decoded.to_string())]; val.attributes.remove("Protected");
     } else if field.name=="Binary" {
@@ -88,7 +89,7 @@ fn walk(g:&mut Element,db:&Database,recycle:&str,parent:&[String],parent_id:&str
         if let Some(h)=e.get_mut_child("History"){let mut i=0;for n in &mut h.children{if let XMLNode::Element(h)=n{if h.name=="Entry"{let historical=model.historical(i).ok_or("Missing historical entry")?;hydrate_entry(h,&historical,out)?;out.all.push(entry_row(h,&path,&gid,if recycled{"recycled_history"}else{"history"},&(i+1).to_string())?);i+=1;}}}if model.historical(i).is_some(){return Err("History count mismatch".into())}}else if model.historical(0).is_some(){return Err("History missing".into())}
     }else if e.name=="Group"{walk(e,db,recycle,&path,&gid,recycled,out)?;}}} Ok(())
 }
-fn contains_protected(e:&Element)->bool{e.attributes.get("Protected").is_some_and(|s|s.eq_ignore_ascii_case("true"))||e.children.iter().any(|n|matches!(n,XMLNode::Element(x) if contains_protected(x)))}
+fn contains_protected(e:&Element)->bool{e.attributes.get("Protected").is_some_and(|s|s.eq_ignore_ascii_case("true")||s=="1")||e.children.iter().any(|n|matches!(n,XMLNode::Element(x) if contains_protected(x)))}
 fn csv_bytes(rows:&[Row],mode:&str)->Res<Vec<u8>>{
     let mut w=csv::WriterBuilder::new().quote_style(csv::QuoteStyle::Always).terminator(csv::Terminator::CRLF).from_writer(Vec::new());
     match mode{

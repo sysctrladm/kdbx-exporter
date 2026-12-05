@@ -1,0 +1,7 @@
+KDBX Exporter v1.0.0 — protected-field order fix (candidate)
+
+Upload Cargo.toml, engine.rs, prepare_keepass.py, build_macos.py and test_parity.py to the repository root. Replace .github/workflows/build-macos.yml at its original path. Do not upload this README or the ZIP itself. If an old Cargo.lock is present from the unpatched build, remove it once before a new manual build. Keep the newly generated lock after both architectures pass. No changes to SwiftUI or icons.
+
+The patch uses the pinned registry crate keepass 0.18.5 and the existing cipher implementations, decoding protected XML nodes in source order before model deserialization. The patched crate is generated under build/ and is not committed. Cargo is required only on CI. The original license is retained and included in third-party notices. Unsupported protected structures or invalid UTF-8 are rejected. The existing exporter may still reject protected KDBX3 binary pools; this is not a complete compatibility guarantee. Tests retain parity and explicitly exercise protected history, password, OTP and Unicode custom values.
+
+Validation here: Python syntax, patch anchors and double-application rejection, TOML/YAML checks. Rust and Mac integration tests not run locally. Do not publish or use real data until both build jobs pass and a local synthetic export is verified.

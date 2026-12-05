@@ -29,3 +29,6 @@ lto = true
 codegen-units = 1
 strip = "debuginfo"
 panic = "unwind"
+
+[patch.crates-io]
+keepass = { path = "build/patched-keepass" }

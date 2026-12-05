@@ -53,16 +53,23 @@ with tempfile.TemporaryDirectory() as d:
     kp=create_database(str(source),password=pw,keyfile=str(keyfile))
     group=kp.add_group(kp.root_group,'Example Group')
     e=kp.add_entry(group,'Synthetic account','dummy','old-dummy',url='https://example.invalid',notes='test, quotes " and\nnewlines')
-    e.save_history(); e.password='middle-dummy'; e.save_history(); e.password='new-dummy'; e.otp='otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP'; e.set_custom_property('ExampleField','fake custom value')
+    e.save_history(); e.password='middle-dummy'; e.save_history(); e.password='new-dummy'; e.otp='otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP'; e.set_custom_property('ExampleField','fake custom value'); e.set_custom_property('ProtectedExample','private synthetic Ω & <value>',protect=True)
     a=kp.add_binary(b'synthetic attachment'); e.add_attachment(a,'example.txt')
     e.set_custom_property('HmacOtp-Secret-Base32','JBSWY3DPEHPK3PXP'); e.set_custom_property('HmacOtp-Counter','7')
     removed=kp.add_entry(group,'Recycled example','deleted','not-active'); kp.trash_entry(removed)
+    # Force a valid XML order in which history comes before current protected strings.
+    history=e._element.find('History'); e._element.remove(history); e._element.insert(0,history)
     kp.save(); before=hashlib.sha256(source.read_bytes()).digest(); kp=PyKeePass(str(source),password=pw,keyfile=str(keyfile))
     for mode,(ext,_) in FORMATS.items():
         ref=root/('reference-'+mode+'.'+ext); actual=root/('actual-'+mode+'.'+ext)
         export(kp,ref,mode); result=run(source,actual,mode,pw,keyfile)
         assert result['active']==1 and result['total']>=4
-        if ext=='csv': compare_csv(ref.read_bytes(),actual.read_bytes(),mode)
+        if ext=='csv':
+            compare_csv(ref.read_bytes(),actual.read_bytes(),mode)
+            if mode=='CSV only':
+                row=rows(actual.read_bytes())[0]
+                assert row['password']=='new-dummy' and row['totp']=='otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP', 'Known synthetic protected values mismatch'
+                assert {x['key']:x['value'] for x in json.loads(row['custom_fields_json'])}['ProtectedExample']=='private synthetic Ω & <value>', 'Protected custom field mismatch'
         elif ext=='zip':
             with zipfile.ZipFile(ref) as rz,zipfile.ZipFile(actual) as az:
                 assert az.testzip() is None
