@@ -16,17 +16,36 @@ def run(source, target, mode, password, keyfile=None, ok=True):
     return result
 
 def rows(data): return list(csv.DictReader(io.StringIO(data.decode('utf-8'))))
-def compare_csv(a,b,mode):
-    a,b=rows(a),rows(b)
-    assert len(a)==len(b), 'Row count mismatch'
-    if mode=='CSV only':
-        keys=['name','url','username','password','notes','totp','hotp','group','uuid','status','history_index','tags']
-        for l,r in zip(a,b):
-            assert all(l[k]==r[k] for k in keys), 'Universal row mismatch'
+def compare_csv(a, b, mode):
+    a, b = rows(a), rows(b)
+    assert len(a) == len(b), f'{mode}: row count mismatch (reference={len(a)}, rust={len(b)})'
+    issues = []
+    # This test creates its own dummy database. Never print field values,
+    # so even a future fixture change cannot leak credentials into CI logs.
+    def compare_value(row_number, field, expected, actual):
+        if expected == actual:
+            return
+        if isinstance(expected, str) and isinstance(actual, str):
+            pos = next((i for i, (x, y) in enumerate(zip(expected, actual)) if x != y), min(len(expected), len(actual)))
+            detail = f'lengths reference={len(expected)}, rust={len(actual)}; first differing offset={pos}'
+        else:
+            detail = 'missing field or different value type'
+        issues.append(f'{mode}: row {row_number}, field {field!r}: {detail}')
+    for i, (l, r) in enumerate(zip(a, b), 1):
+        if mode == 'CSV only':
+            keys = ['name','url','username','password','notes','totp','hotp','group','uuid','status','history_index','tags']
+            for k in keys:
+                compare_value(i, k, l[k], r.get(k))
             for k in ['custom_fields_json','all_fields_json']:
-                assert {x['key']:x['value'] for x in json.loads(l[k])}=={x['key']:x['value'] for x in json.loads(r[k])}, 'Field mismatch'
-    else:
-        assert a==b, 'Destination format mismatch: '+mode
+                left = {x['key']:x['value'] for x in json.loads(l[k])}
+                right = {x['key']:x['value'] for x in json.loads(r[k])}
+                for field in sorted(left.keys() | right.keys()):
+                    compare_value(i, f'{k}.{field}', left.get(field), right.get(field))
+        else:
+            for k in sorted(l.keys() | r.keys()):
+                compare_value(i, k, l.get(k), r.get(k))
+    if issues:
+        raise AssertionError('CSV parity failed:\n' + '\n'.join(issues))
 
 with tempfile.TemporaryDirectory() as d:
     root=pathlib.Path(d); source=root/'dummy.kdbx'; keyfile=root/'key.bin'; keyfile.write_bytes(bytes(range(32)))
