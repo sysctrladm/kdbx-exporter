@@ -10,6 +10,7 @@ VERSION = '0.18.5'
 DEST = ROOT / 'build' / 'patched-keepass'
 
 PATCH = r'''
+// quick-xml 0.42 uses UTF-8 strings for names, attributes and text.
 // KDBX's inner cipher is a single stream. Decode in the XML's physical order
 // before serde groups entry strings and history into separate collections.
 // Re-encode the decoded bytes as base64 only for the internal serde handoff;
@@ -24,49 +25,49 @@ fn decode_in_document_order(
         let mut result = false;
         for attr in start.attributes() {
             let attr = attr.map_err(|_| ParseXmlError::ProtectedOrder)?;
-            if attr.key.as_ref() == b"Protected" {
+            if attr.key.as_ref() == "Protected" {
                 let value = attr.value.as_ref();
-                if value.eq_ignore_ascii_case(b"true") || value == b"1" {
+                if value.eq_ignore_ascii_case("true") || value == "1" {
                     result = true;
-                } else if !value.eq_ignore_ascii_case(b"false") && value != b"0" {
+                } else if !value.eq_ignore_ascii_case("false") && value != "0" {
                     return Err(ParseXmlError::ProtectedOrder);
                 }
             }
         }
         Ok(result)
     }
-    fn supported(name: &[u8], parents: &[Vec<u8>]) -> Option<bool> {
+    fn supported(name: &str, parents: &[String]) -> Option<bool> {
         // true = protected string (must be valid UTF-8), false = binary pool.
-        if name == b"Value" && parents.len() >= 2
-            && parents[parents.len()-1].as_slice() == b"String"
-            && parents[parents.len()-2].as_slice() == b"Entry" {
+        if name == "Value" && parents.len() >= 2
+            && parents[parents.len()-1].as_str() == "String"
+            && parents[parents.len()-2].as_str() == "Entry" {
             return Some(true);
         }
-        if name == b"Binary" && parents.len() == 3
-            && parents[0].as_slice() == b"KeePassFile"
-            && parents[1].as_slice() == b"Meta" && parents[2].as_slice() == b"Binaries" {
+        if name == "Binary" && parents.len() == 3
+            && parents[0].as_str() == "KeePassFile"
+            && parents[1].as_str() == "Meta" && parents[2].as_str() == "Binaries" {
             return Some(false);
         }
         None
     }
     let mut reader = Reader::from_reader(data);
     let mut output = Zeroizing::new(Vec::with_capacity(data.len()));
-    let mut parents: Vec<Vec<u8>> = Vec::new();
+    let mut parents: Vec<String> = Vec::new();
     {
         let mut writer = Writer::new(&mut *output);
         loop {
             let event = reader.read_event().map_err(|_| ParseXmlError::ProtectedOrder)?;
             match event {
                 Event::Start(start) => {
-                    let name = start.name().as_ref().to_vec();
+                    let name = start.name().as_ref().to_owned();
                     if protected(&start)? {
                         let is_string = supported(&name, &parents).ok_or(ParseXmlError::ProtectedOrder)?;
                         let mut encoded = Zeroizing::new(Vec::<u8>::new());
                         let end = loop {
                             match reader.read_event().map_err(|_| ParseXmlError::ProtectedOrder)? {
-                                Event::Text(t) => encoded.extend_from_slice(t.as_ref()),
-                                Event::CData(t) => encoded.extend_from_slice(t.as_ref()),
-                                Event::End(e) if e.name().as_ref() == name.as_slice() => break e,
+                                Event::Text(t) => encoded.extend_from_slice(t.as_ref().as_bytes()),
+                                Event::CData(t) => encoded.extend_from_slice(t.as_ref().as_bytes()),
+                                Event::End(e) if e.name().as_ref() == name.as_str() => break e,
                                 _ => return Err(ParseXmlError::ProtectedOrder),
                             }
                         };
