@@ -41,8 +41,12 @@ jobs:
             test -f Cargo.lock || { echo 'Commit the Cargo.lock from a successful manual build before tagging.'; exit 1; }
             echo "VERSION=${REF_NAME#v}" >> "$GITHUB_ENV"
           else
-            echo 'VERSION=1.0.0' >> "$GITHUB_ENV"
-            if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
+            echo 'VERSION=1.0.1' >> "$GITHUB_ENV"
+            if [[ ! -f Cargo.lock ]]; then
+              cargo generate-lockfile
+            elif ! python -c 'import tomllib; d=tomllib.load(open("Cargo.lock","rb")); assert any(p["name"]=="kdbx-exporter-engine" and p["version"]=="1.0.1" for p in d["package"])'; then
+              cargo update -p kdbx-exporter-engine
+            fi
           fi
           cargo fetch --locked
       - name: Select installed Xcode
@@ -63,6 +67,8 @@ jobs:
       - name: Install CI-only fixture generator
         run: |
           python -m pip install --only-binary=:all: pykeepass==4.2.0
+      - name: Group reference regression tests
+        run: python -m unittest -v test_groups_reference
       - name: Link, sign, parity-test and package
         run: python build_macos.py '${{ matrix.arch }}' "$VERSION"
       - uses: actions/upload-artifact@v6
