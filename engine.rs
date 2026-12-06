@@ -16,6 +16,8 @@ use zip::{write::SimpleFileOptions, ZipWriter, CompressionMethod};
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 type Row = BTreeMap<String, String>;
 const HEADERS: &[&str] = &["name","url","username","password","notes","totp","otp","hotp","group","group_path_json","group_uuid","uuid","status","history_index","tags","created","modified","accessed","expires","expiry_time","usage_count","icon_id","custom_icon_uuid","override_url","foreground_color","background_color","custom_fields_json","all_fields_json","attachments_json","times_raw_json","entry_xml"];
+const KEEPASSXC_HEADERS: [&str; 10] = ["Group","Title","Username","Password","URL","Notes","TOTP","Icon","Last Modified","Created"];
+const KEEPASSXC_FIELDS: [&str; 10] = ["group","name","username","password","url","notes","totp","icon_id","modified","created"];
 const STANDARD_FIELDS: &[&str] = &["Title","URL","UserName","Password","Notes"];
 #[derive(Deserialize)]
 struct Request { source: String, keyfile: Option<String>, password: Option<String>, output: String, mode: String }
@@ -120,8 +122,10 @@ fn walk(g:&mut Element,index:&BTreeMap<Vec<u8>,EntryRef<'_>>,recycle:&str,parent
 fn contains_protected(e:&Element)->bool{e.attributes.get("Protected").is_some_and(|s|s.eq_ignore_ascii_case("true")||s=="1")||e.children.iter().any(|n|matches!(n,XMLNode::Element(x) if contains_protected(x)))}
 fn csv_bytes(rows:&[Row],mode:&str)->Res<Vec<u8>>{csv_bytes_with_paths(rows,mode,None)}
 fn csv_bytes_with_paths(rows:&[Row],mode:&str,paths:Option<&BTreeMap<String,String>>)->Res<Vec<u8>>{
-    let mut w=csv::WriterBuilder::new().quote_style(csv::QuoteStyle::Always).terminator(csv::Terminator::CRLF).from_writer(Vec::new());
+    let terminator=if mode=="KeePassXC CSV" {csv::Terminator::Any(b'\n')} else {csv::Terminator::CRLF};
+    let mut w=csv::WriterBuilder::new().quote_style(csv::QuoteStyle::Always).terminator(terminator).from_writer(Vec::new());
     match mode{
+        "KeePassXC CSV"=>{w.write_record(KEEPASSXC_HEADERS)?;for r in rows{w.write_record(KEEPASSXC_FIELDS.map(|k|get(r,k)))?;}}
         "Apple Passwords"|"1Password"=>{if mode=="Apple Passwords"{w.write_record(["Title","URL","Username","Password","Notes","OTPAuth"])?}else{w.write_record(["Title","Website","Username","Password","Notes","One-time password"])?}for r in rows{w.write_record(["name","url","username","password","notes","totp"].map(|k|get(r,k)))?;}}
         "Bitwarden"=>{w.write_record(["folder","favorite","type","name","notes","fields","reprompt","login_uri","login_username","login_password","login_totp"])?;for r in rows{let custom:Vec<Value>=serde_json::from_str(get(r,"custom_fields_json"))?;let pairs=custom.iter().filter_map(|x|{let k=x["key"].as_str()?;if ["otp","OTP"].contains(&k)&&x["value"].as_str()==Some(get(r,"totp")){None}else{Some(format!("{k}: {}",x["value"].as_str().unwrap_or("")))}}).collect::<Vec<_>>().join("\n");w.write_record([paths.and_then(|p|p.get(get(r,"group_uuid"))).map(String::as_str).unwrap_or_else(||get(r,"group")),"","login",get(r,"name"),get(r,"notes"),&pairs,"",get(r,"url"),get(r,"username"),get(r,"password"),get(r,"totp")])?;}}
         _=>{w.write_record(HEADERS)?;for r in rows{w.write_record(HEADERS.iter().map(|k|get(r,k)))?;}}
@@ -231,7 +235,7 @@ fn write_output(file:File,mode:&str,x:&Extract,root:&Element)->Res<()> {
     }Ok(())
 }
 fn run(req:Request)->Res<(usize,usize,Option<usize>)>{
-    let ext=match req.mode.as_str(){"CSV only"|"Apple Passwords"|"Bitwarden"|"1Password"|"Groups CSV"=>"csv","Complete ZIP"=>"zip","JSON"|"Bitwarden JSON"=>"json","XML"=>"xml",_=>return Err("Invalid export format".into())};let target=Path::new(&req.output);if !target.extension().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case(ext)){return Err("Wrong output extension".into())}
+    let ext=match req.mode.as_str(){"KeePassXC CSV"|"CSV only"|"Apple Passwords"|"Bitwarden"|"1Password"|"Groups CSV"=>"csv","Complete ZIP"=>"zip","JSON"|"Bitwarden JSON"=>"json","XML"=>"xml",_=>return Err("Invalid export format".into())};let target=Path::new(&req.output);if !target.extension().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case(ext)){return Err("Wrong output extension".into())}
     let password=req.password.map(Zeroizing::new);let mut key=DatabaseKey::new();if let Some(p)=password.as_ref(){key=key.with_password(p.as_str())}if let Some(path)=req.keyfile{key=key.with_keyfile(&mut File::open(path)?)?;}drop(password);
     let data=fs::read(&req.source)?;if !data.starts_with(&[3,217,162,154,103,251,75,181]){return Err("Unsupported file format".into())}
     let db=Database::parse(&data,key.clone()).map_err(|_|"Cannot unlock or parse KDBX. Check password, key file and database compatibility.")?;let raw=Zeroizing::new(Database::get_xml(&mut Cursor::new(&data),key)?);let mut root=Element::parse(raw.as_slice())?;if root.name!="KeePassFile"{return Err("Unexpected XML root".into())}
@@ -278,5 +282,22 @@ fn response(input:&[u8])->Value{static PANIC_HOOK:std::sync::Once=std::sync::Onc
         assert!(atomic_export(&dest,|mut f|{f.write_all(b"overwrite")?;f.sync_all()?;Ok(())}).is_err());
         assert_eq!(fs::read(&dest).unwrap(),b"complete");assert_eq!(fs::read_dir(&dir).unwrap().count(),1);
         fs::remove_file(&dest).unwrap();fs::remove_dir(&dir).unwrap();
+    }
+}
+
+#[cfg(test)] mod keepassxc_csv_tests {
+    use super::*;
+    #[test] fn header_and_group_round_trip() {
+        let mut row=Row::new();
+        for (key,value) in [("group","Database/Work/Équipe"),("name","Example"),("username","dummy"),("password","a,\"b"),("url","https://example.invalid"),("notes","line 1\nline 2"),("totp","otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP"),("icon_id","0"),("modified","2025-01-02T03:04:05Z"),("created","2024-01-02T03:04:05Z")] {row.insert(key.into(),value.into());}
+        let bytes=csv_bytes(&[row.clone()],"KeePassXC CSV").unwrap();
+        assert!(bytes.starts_with(b"\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\",\"TOTP\",\"Icon\",\"Last Modified\",\"Created\"\n"));
+        let mut reader=csv::Reader::from_reader(bytes.as_slice());
+        assert!(reader.headers().unwrap().iter().eq(KEEPASSXC_HEADERS));
+        let record=reader.records().next().unwrap().unwrap();
+        assert!(record.iter().eq(KEEPASSXC_FIELDS.map(|k|get(&row,k))));
+        assert!(reader.records().next().is_none());
+        let empty=csv_bytes(&[],"KeePassXC CSV").unwrap();
+        assert_eq!(empty,bytes[..bytes.iter().position(|&b|b==b'\n').unwrap()+1]);
     }
 }

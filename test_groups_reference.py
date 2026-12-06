@@ -90,6 +90,30 @@ class GroupTests(unittest.TestCase):
             note=next(i for i in data['items'] if i['name']=='Note')
             self.assertEqual(note['type'],2); self.assertNotIn('login',note)
 
+    def test_keepassxc_csv(self):
+        kp=fixture()
+        g=kp.tree.find('Root/Group/Group')
+        g.find('Name').text='Équipe'
+        entry=g.find('Entry')
+        nested=g.find('Group'); nested.find('Name').text='Banking'
+        g.remove(entry); nested.append(entry)
+        for key,val in [('UserName','dummy'),('URL','https://example.invalid'),('Notes','a,"b\nsecond line'),('otp','otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP')]:
+            field=etree.SubElement(entry,'String'); etree.SubElement(field,'Key').text=key; etree.SubElement(field,'Value').text=val
+        etree.SubElement(entry,'IconID').text='0'
+        times=etree.SubElement(entry,'Times')
+        etree.SubElement(times,'LastModificationTime').text='2025-01-02T03:04:05Z'
+        etree.SubElement(times,'CreationTime').text='2024-01-02T03:04:05Z'
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d)/'compat.csv'; export(kp,out,'KeePassXC CSV')
+            header=b'"Group","Title","Username","Password","URL","Notes","TOTP","Icon","Last Modified","Created"\n'
+            self.assertTrue(out.read_bytes().startswith(header))
+            rows=list(csv.reader(io.StringIO(out.read_bytes().decode('utf-8'),newline='')))
+            self.assertEqual(len(rows),2)
+            self.assertEqual(rows[1],['Database/Équipe/Banking','Synthetic','dummy','dummy','https://example.invalid','a,"b\nsecond line','otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP','0','2025-01-02T03:04:05Z','2024-01-02T03:04:05Z'])
+            self.assertEqual(out.stat().st_mode & 0o777,0o600)
+            empty=Path(d)/'empty.csv'; export(fixture(False),empty,'KeePassXC CSV')
+            self.assertEqual(empty.read_bytes(),header)
+
     def test_no_entries(self):
         with tempfile.TemporaryDirectory() as d:
             target=Path(d)/'empty.json'; export(fixture(False),target,'Bitwarden JSON'); data=json.loads(target.read_text())

@@ -81,6 +81,13 @@ with tempfile.TemporaryDirectory() as d:
             assert next(f['name'] for f in content['folders'] if f['id']==content['items'][0]['folderId']).endswith('/Example Group')
         elif ext=='csv':
             compare_csv(ref.read_bytes(),actual.read_bytes(),mode)
+            if mode=='KeePassXC CSV':
+                content=actual.read_bytes()
+                assert content.startswith(b'"Group","Title","Username","Password","URL","Notes","TOTP","Icon","Last Modified","Created"\n')
+                row=rows(content)[0]
+                assert row['Group']==kp.root_group.name+'/Example Group'
+                assert row['Password']=='new-dummy' and row['Title']=='Synthetic account'
+                assert row['Notes']=='test, quotes " and\nnewlines'
             if mode=='CSV only':
                 row=rows(actual.read_bytes())[0]
                 assert row['password']=='new-dummy' and row['totp']=='otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP', 'Known synthetic protected values mismatch'
@@ -126,4 +133,4 @@ with tempfile.TemporaryDirectory() as d:
     # Key-file-only database, distinct from the password + key-file fixture.
     key_db=root/'key-only.kdbx'; k=create_database(str(key_db),password=None,keyfile=str(keyfile));k.add_entry(k.root_group,'Key only','dummy','key-only-value');k.save()
     out=root/'key-only.csv';run(key_db,out,'CSV only',None,keyfile);assert rows(out.read_bytes())[0]['password']=='key-only-value'
-print('PASS: nine formats, nested and empty groups, synthetic encrypted round-trip, reference parity, OTP, attachment, history, key-only, permissions, overwrite and source integrity')
+print('PASS: ten formats, nested and empty groups, synthetic encrypted round-trip, reference parity, OTP, attachment, history, key-only, permissions, overwrite and source integrity')

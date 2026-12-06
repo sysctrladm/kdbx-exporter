@@ -1,12 +1,18 @@
-## KDBX Exporter v1.0.2
+## KDBX Exporter v1.0.4
 
-Group-export and security-hardening update to KDBX Exporter, a lightweight, offline KeePass database export utility for macOS.
+KeePassXC-style CSV compatibility update, retaining group-export and security-hardening improvements to KDBX Exporter, a lightweight, offline KeePass database export utility for macOS.
+
+### New in v1.0.4
+
+- KeePassXC Compatible CSV is the default: ten standard columns, UTF-8, quoted fields, LF records and root-inclusive group paths.
+- Universal CSV (Extended) retains its original 31-column schema.
+- New reference and native regression tests cover group paths, quoting, Unicode and empty output. Destination imports and native builds must still be verified.
 
 ### Group export changes
 
 - Empty and nested groups are included in Groups CSV and in the complete archive.
 - Bitwarden JSON includes separate active folder records and login-to-folder associations.
-- Entry CSV headers are unchanged; Bitwarden folder names now escape reserved characters and distinguish duplicate siblings by UUID. Apple Passwords and 1Password CSV do not preserve groups.
+- Existing extended CSV headers are unchanged; Bitwarden folder names now escape reserved characters and distinguish duplicate siblings by UUID. Apple Passwords and 1Password CSV do not preserve groups.
 - Group counts are shown for group-aware exports.
 
 Notes-only entries become secure notes in Bitwarden JSON. Unmapped OTP values are retained in custom fields. Export staging is private and atomically published without overwrites. UUID indexing and a lightweight group-only traversal reduce unnecessary processing. Release actions are pinned and version checks tightened.
@@ -18,7 +24,7 @@ Source update pending successful native CI and destination import testing.
 - Native SwiftUI interface with light and dark mode, file selection and drag-and-drop.
 - Statically linked Rust engine using keepass-rs, with corrected protected-field decoding order.
 - No bundled Python runtime or additional software required.
-- Nine export formats: Groups CSV, Bitwarden JSON with folders, Universal CSV, Apple Passwords CSV, Bitwarden CSV, 1Password CSV (manual mapping), Complete ZIP, JSON and KeePass XML.
+- Ten export formats: KeePassXC Compatible CSV, Groups CSV, Bitwarden JSON with folders, Universal CSV, Apple Passwords CSV, Bitwarden CSV, 1Password CSV (manual mapping), Complete ZIP, JSON and KeePass XML.
 - Password and optional key-file authentication; supported OTP fields and custom fields.
 - Dedicated progress, success and failure screens.
 - Separate Apple Silicon and Intel builds; macOS 15 or later.

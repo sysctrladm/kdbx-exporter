@@ -301,7 +301,8 @@ Delete this export after migration. File deletion does not guarantee erasure fro
 
 
 FORMATS = {
-    'CSV only': ('csv', 'Universal CSV — active entries and all fields'),
+    'KeePassXC CSV': ('csv', 'KeePassXC-style CSV — active entries and occupied group paths'),
+    'CSV only': ('csv', 'Universal CSV (Extended) — active entries and all fields'),
     'Apple Passwords': ('csv', 'Apple Passwords — login fields and TOTP'),
     'Bitwarden': ('csv', 'Bitwarden CSV — occupied folder paths only'),
     'Bitwarden JSON': ('json', 'Bitwarden JSON — active entries and all active folders'),
@@ -314,8 +315,12 @@ FORMATS = {
 
 def destination_csv(rows, mode, paths=None):
     output = io.StringIO(newline='')
-    writer = csv.writer(output, quoting=csv.QUOTE_ALL)
-    if mode == 'Apple Passwords':
+    writer = csv.writer(output, quoting=csv.QUOTE_ALL, lineterminator='\n' if mode == 'KeePassXC CSV' else '\r\n')
+    if mode == 'KeePassXC CSV':
+        writer.writerow(['Group','Title','Username','Password','URL','Notes','TOTP','Icon','Last Modified','Created'])
+        for r in rows:
+            writer.writerow([r[k] for k in ('group','name','username','password','url','notes','totp','icon_id','modified','created')])
+    elif mode == 'Apple Passwords':
         writer.writerow(['Title','URL','Username','Password','Notes','OTPAuth'])
         for r in rows:
             writer.writerow([r[k] for k in ('name','url','username','password','notes','totp')])

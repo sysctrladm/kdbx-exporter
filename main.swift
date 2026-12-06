@@ -9,7 +9,8 @@ private struct ExportFormat: Identifiable, Hashable {
     let ext: String
     let detail: String
     static let all = [
-        Self(id: "CSV only", title: "Universal CSV", ext: "csv", detail: "Active entries, custom fields, OTP and occupied group paths. For empty groups, use Complete archive."),
+        Self(id: "KeePassXC CSV", title: "KeePassXC Compatible CSV", ext: "csv", detail: "Standard KeePassXC-style columns, including nested group paths. Choose the KeePassXC importer in your destination app. Empty groups and custom metadata require another format."),
+        Self(id: "CSV only", title: "Universal CSV (Extended)", ext: "csv", detail: "Active entries, custom fields, OTP and occupied group paths. Requires manual field mapping in many importers. For empty groups, use Complete archive."),
         Self(id: "Apple Passwords", title: "Apple Passwords", ext: "csv", detail: "Login details and supported TOTP secrets. KeePass groups are not imported by this CSV."),
         Self(id: "Bitwarden JSON", title: "Bitwarden JSON (with folders)", ext: "json", detail: "Active items and all active folders, including empty and nested folders."),
         Self(id: "Bitwarden", title: "Bitwarden CSV", ext: "csv", detail: "Logins and occupied folder paths only."),

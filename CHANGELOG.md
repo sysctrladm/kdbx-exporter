@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4 — KeePassXC-style CSV compatibility (native CI pending)
+
+- Default KeePassXC Compatible CSV: canonical ten-column layout with occupied group paths.
+- Retain the extended CSV and all existing formats and security hardening.
+- Add reference, Rust and encrypted fixture parity tests; update release instructions.
+- Based on the supplied v1.0.2 archive, not a verified v1.0.3 checkout.
+
 ## 1.0.2 — hardening (source candidate; native CI pending)
 
 - Escape ambiguous Bitwarden folder names and disambiguate duplicate siblings by UUID.
