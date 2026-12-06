@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import zipfile
+import uuid
 from urllib.parse import quote, urlencode
 from lxml import etree
 import os
@@ -187,6 +188,32 @@ def csv_bytes(rows):
     return stream.getvalue().encode('utf-8')
 
 
+def groups_csv(groups):
+    stream = io.StringIO(newline='')
+    writer = csv.writer(stream, quoting=csv.QUOTE_ALL)
+    writer.writerow(['uuid','parent_uuid','name','group','group_path_json','recycled'])
+    for g in groups:
+        writer.writerow([g['uuid'],g['parent_uuid'],g['path'][-1],'/'.join(g['path']),j(g['path']),str(g['recycled']).lower()])
+    return stream.getvalue().encode('utf-8')
+
+
+def bitwarden_json(active, groups):
+    def bw_id(raw):
+        return str(uuid.UUID(bytes=base64.b64decode(raw, validate=True)))
+    folders, ids, items = [], {}, []
+    for g in groups:
+        if g['recycled']:
+            continue
+        if g['uuid'] in ids:
+            raise ValueError('Duplicate group UUID')
+        ids[g['uuid']] = bw_id(g['uuid'])
+        folders.append({'id':ids[g['uuid']], 'name':'/'.join(g['path'])})
+    for r in active:
+        fields = [{'name':v['key'],'value':v['value'],'type':1} for v in json.loads(r['custom_fields_json']) if v['key'] not in ('otp','OTP')]
+        items.append({'id':bw_id(r['uuid']), 'organizationId':None, 'folderId':ids[r['group_uuid']], 'type':1, 'reprompt':0, 'name':r['name'], 'notes':r['notes'], 'favorite':False, 'fields':fields, 'login':{'uris':[{'match':None,'uri':r['url']}] if r['url'] else [], 'username':r['username'], 'password':r['password'], 'totp':r['totp']}, 'collectionIds':None})
+    return {'encrypted':False,'folders':folders,'items':items}
+
+
 def export(kp, path, mode):
     active, all_rows, groups = extract(kp)
     if mode not in FORMATS:
@@ -197,12 +224,17 @@ def export(kp, path, mode):
         with os.fdopen(fd, 'wb') as stream:
             if mode == 'CSV only':
                 stream.write(csv_bytes(active))
+            elif mode == 'Groups CSV':
+                stream.write(groups_csv(groups))
+            elif mode == 'Bitwarden JSON':
+                stream.write(j(bitwarden_json(active, groups)).encode('utf-8'))
             elif mode == 'Complete ZIP':
                 with zipfile.ZipFile(stream, 'w', compression=zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                     z.writestr('passwords.csv', csv_bytes(active))
                     z.writestr('all-entries.csv', csv_bytes(all_rows))
                     z.writestr('database-payload.xml', etree.tostring(kp.tree, encoding='UTF-8', xml_declaration=True))
                     z.writestr('groups.json', j(groups))
+                    z.writestr('groups.csv', groups_csv(groups))
                     binaries = []
                     for i, data in enumerate(kp.binaries):
                         name = f'binaries/{i}.bin'
@@ -211,7 +243,7 @@ def export(kp, path, mode):
                                          'sha256': hashlib.sha256(data).hexdigest()})
                     z.writestr('manifest.json', j({'format': 'KDBX Exporter '+VERSION,
                         'database_version': list(kp.version), 'active_entries': len(active),
-                        'all_entry_versions': len(all_rows), 'groups': len(groups), 'binaries': binaries,
+                        'all_entry_versions': len(all_rows), 'groups': len(groups), 'active_groups': sum(not g['recycled'] for g in groups), 'binaries': binaries,
                         'attachment_references': [dict(uuid=r['uuid'], status=r['status'], history_index=r['history_index'], **a)
                                                   for r in all_rows for a in json.loads(r['attachments_json'])]}))
                     z.writestr('READ-ME.txt', ARCHIVE_README)
@@ -234,7 +266,7 @@ ARCHIVE_README = """UNENCRYPTED PRIVATE DATA - KDBX Exporter
 passwords.csv: active entries; use for migration (map columns in destination).
 all-entries.csv: includes recycle bin and historical versions. Do not bulk import.
 database-payload.xml: decrypted XML exposed by PyKeePass; not a guaranteed re-import format.
-groups.json: group hierarchy and metadata; manifest.json: attachment names, references and checksums.
+groups.json and groups.csv: all groups, including empty groups; JSON also includes metadata; manifest.json: attachment names, references and checksums.
 binaries/: original decoded attachment bytes indexed by binary ID; use manifest to restore names.
 Original TOTP/HOTP and plugin fields remain in all_fields_json and entry_xml. Supported KeePass
 native fields are also converted to otpauth URIs. Unknown formats and references are not resolved.
@@ -251,7 +283,9 @@ Delete this export after migration. File deletion does not guarantee erasure fro
 FORMATS = {
     'CSV only': ('csv', 'Universal CSV — active entries and all fields'),
     'Apple Passwords': ('csv', 'Apple Passwords — login fields and TOTP'),
-    'Bitwarden': ('csv', 'Bitwarden — login fields, folders, custom fields and TOTP'),
+    'Bitwarden': ('csv', 'Bitwarden CSV — occupied folder paths only'),
+    'Bitwarden JSON': ('json', 'Bitwarden JSON — active entries and all active folders'),
+    'Groups CSV': ('csv', 'Group inventory — all groups, including empty and recycled'),
     '1Password': ('csv', '1Password — login CSV with manual column mapping'),
     'Complete ZIP': ('zip', 'Complete ZIP — entries, history, attachments and metadata'),
     'JSON': ('json', 'JSON — complete decoded data, including base64 binaries'),

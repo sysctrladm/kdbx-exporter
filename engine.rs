@@ -98,20 +98,59 @@ fn csv_bytes(rows:&[Row],mode:&str)->Res<Vec<u8>>{
         _=>{w.write_record(HEADERS)?;for r in rows{w.write_record(HEADERS.iter().map(|k|get(r,k)))?;}}
     } Ok(w.into_inner()?)
 }
+// Group inventory is independent of entry rows, including empty and recycled groups.
+fn groups_csv(groups:&[Value])->Res<Vec<u8>> {
+    let mut w=csv::WriterBuilder::new().quote_style(csv::QuoteStyle::Always).terminator(csv::Terminator::CRLF).from_writer(Vec::new());
+    w.write_record(["uuid","parent_uuid","name","group","group_path_json","recycled"])?;
+    for g in groups {
+        let path:Vec<String>=serde_json::from_value(g["path"].clone())?;
+        w.write_record([g["uuid"].as_str().unwrap_or(""),g["parent_uuid"].as_str().unwrap_or(""),path.last().map(String::as_str).unwrap_or(""),&path.join("/"),&j(&path)?,if g["recycled"]==true {"true"} else {"false"}])?;
+    }
+    Ok(w.into_inner()?)
+}
+// KeePass UUIDs are base64-encoded 16-byte values; Bitwarden uses UUID strings.
+fn bitwarden_id(s:&str)->Res<String> {
+    let b=STANDARD.decode(s)?;
+    if b.len()!=16 {return Err("Invalid group or entry UUID".into())}
+    let h=HEXLOWER.encode(&b);
+    Ok(format!("{}-{}-{}-{}-{}",&h[..8],&h[8..12],&h[12..16],&h[16..20],&h[20..]))
+}
+fn bitwarden_json(x:&Extract)->Res<Value> {
+    let mut folders=Vec::new(); let mut ids=BTreeMap::new();
+    for g in &x.groups {
+        if g["recycled"]==true {continue}
+        let raw=g["uuid"].as_str().ok_or("Missing group UUID")?;
+        let id=bitwarden_id(raw)?;
+        let path:Vec<String>=serde_json::from_value(g["path"].clone())?;
+        if ids.insert(raw.to_string(),id.clone()).is_some(){return Err("Duplicate group UUID".into())}
+        folders.push(json!({"id":id,"name":path.join("/")}));
+    }
+    let mut items=Vec::new();
+    for r in &x.active {
+        let folder=ids.get(get(r,"group_uuid")).ok_or("Missing active group")?;
+        let custom:Vec<Value>=serde_json::from_str(get(r,"custom_fields_json"))?;
+        let fields:Vec<_>=custom.iter().filter(|v|!matches!(v["key"].as_str(),Some("otp"|"OTP"))).map(|v|json!({"name":v["key"],"value":v["value"],"type":1})).collect();
+        let uris=if get(r,"url").is_empty(){vec![]}else{vec![json!({"match":null,"uri":get(r,"url")})]};
+        items.push(json!({"id":bitwarden_id(get(r,"uuid"))?,"organizationId":null,"folderId":folder,"type":1,"reprompt":0,"name":get(r,"name"),"notes":get(r,"notes"),"favorite":false,"fields":fields,"login":{"uris":uris,"username":get(r,"username"),"password":get(r,"password"),"totp":get(r,"totp")},"collectionIds":null}));
+    }
+    Ok(json!({"encrypted":false,"folders":folders,"items":items}))
+}
 fn write_output(file:File,mode:&str,x:&Extract,root:&Element)->Res<()> {
     let mut f=file;
     match mode {
         "Complete ZIP"=>{let mut z=ZipWriter::new(f);let opts=SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).unix_permissions(0o600).large_file(true);let mut put=|name:&str,data:&[u8]|->Res<()> {z.start_file(name,opts)?;z.write_all(data)?;Ok(())};
-            put("passwords.csv",&csv_bytes(&x.active,"CSV only")?)?;put("all-entries.csv",&csv_bytes(&x.all,"CSV only")?)?;put("database-payload.xml",xml(root)?.as_bytes())?;put("groups.json",j(&x.groups)?.as_bytes())?;
+            put("passwords.csv",&csv_bytes(&x.active,"CSV only")?)?;put("all-entries.csv",&csv_bytes(&x.all,"CSV only")?)?;put("database-payload.xml",xml(root)?.as_bytes())?;put("groups.json",j(&x.groups)?.as_bytes())?;put("groups.csv",&groups_csv(&x.groups)?)?;
             let mut manifest=Vec::new();for(id,bytes)in &x.binaries{let name=format!("binaries/{id}.bin");put(&name,bytes)?;manifest.push(json!({"id":id,"path":name,"bytes":bytes.len(),"sha256":format!("{:x}",Sha256::digest(bytes))}));}
-            put("manifest.json",j(&json!({"format":"KDBX Exporter","active_entries":x.active.len(),"all_entry_versions":x.all.len(),"binaries":manifest}))?.as_bytes())?;put("READ-ME.txt",b"UNENCRYPTED. Keep the original KDBX. passwords.csv contains active entries; all-entries.csv also includes history and recycled entries. Binary IDs match XML references; unreferenced binaries are named orphan-*.bin. The XML is decoded, not a guaranteed re-import file. Never open CSV in a spreadsheet.")?;drop(put);z.finish()?.sync_all()?;}
+            put("manifest.json",j(&json!({"format":"KDBX Exporter","active_entries":x.active.len(),"all_entry_versions":x.all.len(),"groups":x.groups.len(),"active_groups":x.groups.iter().filter(|g|g["recycled"]!=true).count(),"binaries":manifest}))?.as_bytes())?;put("READ-ME.txt",b"UNENCRYPTED. Keep the original KDBX. passwords.csv contains active entries; all-entries.csv also includes history and recycled entries. groups.json and groups.csv include every group, even empty groups. Binary IDs match XML references; unreferenced binaries are named orphan-*.bin. The XML is decoded, not a guaranteed re-import file. Never open CSV in a spreadsheet.")?;drop(put);z.finish()?.sync_all()?;}
+        "Groups CSV"=>{f.write_all(&groups_csv(&x.groups)?)?;f.sync_all()?;}
+        "Bitwarden JSON"=>{serde_json::to_writer(&mut f,&bitwarden_json(x)?)?;f.sync_all()?;}
         "JSON"=>{let bins:BTreeMap<_,_>=x.binaries.iter().map(|(k,v)|(k,STANDARD.encode(v))).collect();serde_json::to_writer(&mut f,&json!({"format":"KDBX Exporter","active_entries":x.active,"all_entries":x.all,"groups":x.groups,"database_xml":xml(root)?,"binaries_by_id":bins}))?;f.sync_all()?;}
         "XML"=>{f.write_all(xml(root)?.as_bytes())?;f.sync_all()?;}
         _=>{f.write_all(&csv_bytes(&x.active,mode)?)?;f.sync_all()?;}
     }Ok(())
 }
-fn run(req:Request)->Res<(usize,usize)>{
-    let ext=match req.mode.as_str(){"CSV only"|"Apple Passwords"|"Bitwarden"|"1Password"=>"csv","Complete ZIP"=>"zip","JSON"=>"json","XML"=>"xml",_=>return Err("Invalid export format".into())};let target=Path::new(&req.output);if !target.extension().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case(ext)){return Err("Wrong output extension".into())}
+fn run(req:Request)->Res<(usize,usize,Option<usize>)>{
+    let ext=match req.mode.as_str(){"CSV only"|"Apple Passwords"|"Bitwarden"|"1Password"|"Groups CSV"=>"csv","Complete ZIP"=>"zip","JSON"|"Bitwarden JSON"=>"json","XML"=>"xml",_=>return Err("Invalid export format".into())};let target=Path::new(&req.output);if !target.extension().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case(ext)){return Err("Wrong output extension".into())}
     let password=req.password.map(Zeroizing::new);let mut key=DatabaseKey::new();if let Some(p)=password.as_ref(){key=key.with_password(p.as_str())}if let Some(path)=req.keyfile{key=key.with_keyfile(&mut File::open(path)?)?;}drop(password);
     let data=fs::read(&req.source)?;if !data.starts_with(&[3,217,162,154,103,251,75,181]){return Err("Unsupported file format".into())}
     let db=Database::parse(&data,key.clone())?;let raw=Zeroizing::new(Database::get_xml(&mut Cursor::new(&data),key)?);let mut root=Element::parse(raw.as_slice())?;if root.name!="KeePassFile"{return Err("Unexpected XML root".into())}
@@ -122,9 +161,9 @@ fn run(req:Request)->Res<(usize,usize)>{
     for (i,a) in db.iter_all_attachments().enumerate(){let b=a.get();if !x.binaries.values().any(|v|v==b){x.binaries.insert(format!("orphan-{i}"),b.to_vec());}}
     if contains_protected(&root){return Err("Unsupported protected XML field".into())}
     let file=OpenOptions::new().write(true).create_new(true).mode(0o600).open(target)?;
-    if let Err(e)=write_output(file,&req.mode,&x,&root){let _=fs::remove_file(target);return Err(e)}Ok((x.active.len(),x.all.len()))
+    if let Err(e)=write_output(file,&req.mode,&x,&root){let _=fs::remove_file(target);return Err(e)}let groups=match req.mode.as_str(){"Groups CSV"|"Complete ZIP"|"JSON"|"XML"=>Some(x.groups.len()),"Bitwarden JSON"=>Some(x.groups.iter().filter(|g|g["recycled"]!=true).count()),_=>None};Ok((x.active.len(),x.all.len(),groups))
 }
-fn response(input:&[u8])->Value{static PANIC_HOOK:std::sync::Once=std::sync::Once::new();PANIC_HOOK.call_once(||std::panic::set_hook(Box::new(|_|{})));let result=catch_unwind(AssertUnwindSafe(||->Res<_>{let req:Request=serde_json::from_slice(input)?;run(req)}));match result{Ok(Ok((active,total)))=>json!({"ok":true,"active":active,"total":total}),_=>json!({"ok":false,"message":"Export could not be completed. Check your password, key file, database format, and destination. Unsupported protected data is rejected rather than silently lost. Existing files are never overwritten."})}}
+fn response(input:&[u8])->Value{static PANIC_HOOK:std::sync::Once=std::sync::Once::new();PANIC_HOOK.call_once(||std::panic::set_hook(Box::new(|_|{})));let result=catch_unwind(AssertUnwindSafe(||->Res<_>{let req:Request=serde_json::from_slice(input)?;run(req)}));match result{Ok(Ok((active,total,groups)))=>json!({"ok":true,"active":active,"total":total,"groups":groups}),_=>json!({"ok":false,"message":"Export could not be completed. Check your password, key file, database format, and destination. Unsupported protected data is rejected rather than silently lost. Existing files are never overwritten."})}}
 // SAFETY: caller supplies valid input memory for len bytes; output is Rust-owned.
 #[no_mangle] pub unsafe extern "C" fn kdbx_export_json(data:*const u8,len:usize)->*mut c_char {if data.is_null()||len>16*1024*1024{return std::ptr::null_mut()}let input=std::slice::from_raw_parts(data,len);match CString::new(response(input).to_string()){Ok(s)=>s.into_raw(),Err(_)=>std::ptr::null_mut()}}
 #[no_mangle] pub unsafe extern "C" fn kdbx_free_response(ptr:*mut c_char){if !ptr.is_null(){drop(CString::from_raw(ptr));}}

@@ -3,7 +3,7 @@ Never use a real database in GitHub Actions. Python is not shipped in the DMG.
 """
 import base64, csv, io, json, pathlib, subprocess, sys, tempfile, zipfile, os, hashlib
 from pykeepass import create_database, PyKeePass
-from reference_exporter import export, FORMATS
+from reference_exporter import export, extract, FORMATS
 
 exe = str(pathlib.Path(sys.argv[1]).resolve())
 
@@ -52,6 +52,9 @@ with tempfile.TemporaryDirectory() as d:
     pw='synthetic-fixture-only'
     kp=create_database(str(source),password=pw,keyfile=str(keyfile))
     group=kp.add_group(kp.root_group,'Example Group')
+    empty=kp.add_group(group,'Empty folder')
+    kp.add_group(empty,'Nested empty folder')
+    kp.add_group(kp.root_group,'Empty folder')
     e=kp.add_entry(group,'Synthetic account','dummy','old-dummy',url='https://example.invalid',notes='test, quotes " and\nnewlines')
     e.save_history(); e.password='middle-dummy'; e.save_history(); e.password='new-dummy'; e.otp='otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP'; e.set_custom_property('ExampleField','fake custom value'); e.set_custom_property('ProtectedExample','private synthetic Ω & <value>',protect=True)
     a=kp.add_binary(b'synthetic attachment'); e.add_attachment(a,'example.txt')
@@ -64,7 +67,19 @@ with tempfile.TemporaryDirectory() as d:
         ref=root/('reference-'+mode+'.'+ext); actual=root/('actual-'+mode+'.'+ext)
         export(kp,ref,mode); result=run(source,actual,mode,pw,keyfile)
         assert result['active']==1 and result['total']>=4
-        if ext=='csv':
+        if mode=='Groups CSV':
+            inventory=rows(actual.read_bytes()); assert inventory==rows(ref.read_bytes())
+            assert result['groups']==len(inventory)
+            assert sum(r['name']=='Empty folder' for r in inventory)==2
+            assert any(r['name']=='Nested empty folder' and r['parent_uuid']==next(g['uuid'] for g in inventory if g['name']=='Empty folder' and json.loads(g['group_path_json'])[-2]=='Example Group') for r in inventory)
+        elif mode=='Bitwarden JSON':
+            content=json.loads(actual.read_bytes()); assert content==json.loads(ref.read_bytes())
+            assert result['groups']==len(content['folders'])
+            assert len(content['items'])==1
+            assert any(f['name'].endswith('/Empty folder/Nested empty folder') for f in content['folders'])
+            assert len(content['folders'])==sum(not g['recycled'] for g in extract(kp)[2])
+            assert next(f['name'] for f in content['folders'] if f['id']==content['items'][0]['folderId']).endswith('/Example Group')
+        elif ext=='csv':
             compare_csv(ref.read_bytes(),actual.read_bytes(),mode)
             if mode=='CSV only':
                 row=rows(actual.read_bytes())[0]
@@ -73,6 +88,9 @@ with tempfile.TemporaryDirectory() as d:
         elif ext=='zip':
             with zipfile.ZipFile(ref) as rz,zipfile.ZipFile(actual) as az:
                 assert az.testzip() is None
+                assert rows(az.read('groups.csv'))==rows(rz.read('groups.csv'))
+                assert json.loads(az.read('manifest.json'))['groups']==result['groups']
+                assert any(g['path'][-1]=='Nested empty folder' for g in json.loads(az.read('groups.json')))
                 compare_csv(rz.read('passwords.csv'),az.read('passwords.csv'),'CSV only')
                 compare_csv(rz.read('all-entries.csv'),az.read('all-entries.csv'),'CSV only')
                 assert az.read(f'binaries/{a}.bin')==b'synthetic attachment'
@@ -80,12 +98,19 @@ with tempfile.TemporaryDirectory() as d:
                 assert 'counter=7' in rows(az.read('passwords.csv'))[0]['hotp']
                 assert any(r['status']=='recycled' for r in rows(az.read('all-entries.csv')))
         elif ext=='json':
-            content=json.loads(actual.read_bytes()); assert content['active_entries'][0]['password']=='new-dummy';assert base64.b64decode(content['binaries_by_id'][str(a)])==b'synthetic attachment'
+            content=json.loads(actual.read_bytes()); assert any(g['path'][-1]=='Nested empty folder' for g in content['groups']); assert content['active_entries'][0]['password']=='new-dummy';assert base64.b64decode(content['binaries_by_id'][str(a)])==b'synthetic attachment'
         else: assert b'old-dummy' in actual.read_bytes() and b'new-dummy' in actual.read_bytes()
+    # Database containing groups but no login entries.
+    empty_db=root/'groups-only.kdbx'; k=create_database(str(empty_db),password=pw); g=k.add_group(k.root_group,'Empty parent'); k.add_group(g,'Empty child'); k.save()
+    for mode,ext in [('Groups CSV','csv'),('Bitwarden JSON','json')]:
+        out=root/('groups-only-'+mode+'.'+ext); result=run(empty_db,out,mode,pw); assert result['active']==0 and result['groups']>=3
+        if ext=='csv': assert any(r['name']=='Empty child' for r in rows(out.read_bytes()))
+        else:
+            content=json.loads(out.read_bytes()); assert content['items']==[] and any(f['name'].endswith('/Empty parent/Empty child') for f in content['folders'])
     wrong=root/'wrong.csv';run(source,wrong,'CSV only','wrong',keyfile,ok=False);assert not wrong.exists()
     existing=root/'exists.csv';existing.write_text('do not overwrite');run(source,existing,'CSV only',pw,keyfile,ok=False);assert existing.read_text()=='do not overwrite'
     assert hashlib.sha256(source.read_bytes()).digest()==before
     # Key-file-only database, distinct from the password + key-file fixture.
     key_db=root/'key-only.kdbx'; k=create_database(str(key_db),password=None,keyfile=str(keyfile));k.add_entry(k.root_group,'Key only','dummy','key-only-value');k.save()
     out=root/'key-only.csv';run(key_db,out,'CSV only',None,keyfile);assert rows(out.read_bytes())[0]['password']=='key-only-value'
-print('PASS: seven formats, synthetic encrypted round-trip, reference parity, OTP, attachment, history, key-only, permissions, overwrite and source integrity')
+print('PASS: nine formats, nested and empty groups, synthetic encrypted round-trip, reference parity, OTP, attachment, history, key-only, permissions, overwrite and source integrity')

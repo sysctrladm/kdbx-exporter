@@ -9,12 +9,14 @@ private struct ExportFormat: Identifiable, Hashable {
     let ext: String
     let detail: String
     static let all = [
-        Self(id: "CSV only", title: "Universal CSV", ext: "csv", detail: "Active entries, including custom fields and OTP."),
-        Self(id: "Apple Passwords", title: "Apple Passwords", ext: "csv", detail: "Login details and supported TOTP secrets."),
-        Self(id: "Bitwarden", title: "Bitwarden", ext: "csv", detail: "Logins, folders, custom fields and TOTP."),
-        Self(id: "1Password", title: "1Password", ext: "csv", detail: "Login CSV for manual column mapping."),
-        Self(id: "Complete ZIP", title: "Complete archive", ext: "zip", detail: "Entries, history, attachments and metadata."),
-        Self(id: "JSON", title: "JSON", ext: "json", detail: "Structured data, including binary content."),
+        Self(id: "CSV only", title: "Universal CSV", ext: "csv", detail: "Active entries, custom fields, OTP and occupied group paths. For empty groups, use Complete archive."),
+        Self(id: "Apple Passwords", title: "Apple Passwords", ext: "csv", detail: "Login details and supported TOTP secrets. KeePass groups are not imported by this CSV."),
+        Self(id: "Bitwarden JSON", title: "Bitwarden JSON (with folders)", ext: "json", detail: "Active logins and all active folders, including empty and nested folders."),
+        Self(id: "Bitwarden", title: "Bitwarden CSV", ext: "csv", detail: "Logins and occupied folder paths only."),
+        Self(id: "Groups CSV", title: "Groups CSV", ext: "csv", detail: "All group names, UUIDs and hierarchy, including empty and recycled groups. No password entries."),
+        Self(id: "1Password", title: "1Password", ext: "csv", detail: "Login CSV for manual column mapping; KeePass groups are not included."),
+        Self(id: "Complete ZIP", title: "Complete archive", ext: "zip", detail: "Entries, all groups (including empty), history, attachments and metadata."),
+        Self(id: "JSON", title: "JSON", ext: "json", detail: "Structured data, all groups and binary content."),
         Self(id: "XML", title: "KeePass XML", ext: "xml", detail: "Decoded payload; KDBX4 attachments may be separate.")
     ]
 }
@@ -29,6 +31,7 @@ private struct ExportResult: Codable, Sendable {
     let ok: Bool
     let active: Int?
     let total: Int?
+    let groups: Int?
     let message: String?
 }
 private enum Engine {
@@ -49,9 +52,15 @@ private struct CompletedExport {
     let format: ExportFormat
     let active: Int?
     let total: Int?
+    let groups: Int?
 
     var summary: String {
         guard let active else { return "The export file was saved successfully." }
+        if format.id == "Groups CSV", let groups { return "\(groups) groups exported (no password entries)." }
+        if let groups {
+            if format.id != "Bitwarden JSON", let total, total > active { return "\(active) active entries · \(total) entry versions · \(groups) groups" }
+            return "\(active) active entries · \(groups) groups exported."
+        }
         if format.ext != "csv", let total, total > active {
             return "\(active) active entries · \(total) total entry versions"
         }
@@ -359,7 +368,7 @@ private struct ExportView: View {
             do {
                 let response = try await Task.detached(priority: .userInitiated) { try Engine.run(request) }.value
                 if response.ok {
-                    navigate(.success(CompletedExport(destination: destination, format: selectedFormat, active: response.active, total: response.total)))
+                    navigate(.success(CompletedExport(destination: destination, format: selectedFormat, active: response.active, total: response.total, groups: response.groups)))
                 } else {
                     navigate(.failure(response.message ?? "Could not complete the export."))
                 }
