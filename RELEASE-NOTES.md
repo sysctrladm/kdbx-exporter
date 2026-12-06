@@ -1,13 +1,15 @@
-## KDBX Exporter v1.0.1
+## KDBX Exporter v1.0.2
 
-Group-export update to KDBX Exporter, a lightweight, offline KeePass database export utility for macOS.
+Group-export and security-hardening update to KDBX Exporter, a lightweight, offline KeePass database export utility for macOS.
 
 ### Group export changes
 
 - Empty and nested groups are included in Groups CSV and in the complete archive.
 - Bitwarden JSON includes separate active folder records and login-to-folder associations.
-- Original entry CSV formats are unchanged. Apple Passwords and 1Password CSV do not preserve groups.
+- Entry CSV headers are unchanged; Bitwarden folder names now escape reserved characters and distinguish duplicate siblings by UUID. Apple Passwords and 1Password CSV do not preserve groups.
 - Group counts are shown for group-aware exports.
+
+Notes-only entries become secure notes in Bitwarden JSON. Unmapped OTP values are retained in custom fields. Export staging is private and atomically published without overwrites. UUID indexing and a lightweight group-only traversal reduce unnecessary processing. Release actions are pinned and version checks tightened.
 
 Source update pending successful native CI and destination import testing.
 

@@ -11,3 +11,15 @@ __pycache__/
 *.csv
 *.dmg
 *.zip
+
+# Additional sensitive exports and credentials
+*.kdb
+*.xml
+*.json
+*.p12
+*.p8
+.env
+.env.*
+.venv/
+*.app/
+*.dSYM/

@@ -60,11 +60,36 @@ class GroupTests(unittest.TestCase):
             self.assertEqual(len(data['folders']),5)
             self.assertEqual(len(data['items']),1)
             self.assertEqual(next(f['name'] for f in data['folders'] if f['id']==data['items'][0]['folderId']),'Database/Work')
-            self.assertTrue(any(f['name']=='Database/Work/Empty/Nested / literal' for f in data['folders']))
+            self.assertTrue(any(f['name']=='Database/Work/Empty/Nested %2F literal' for f in data['folders']))
             self.assertFalse(any('Trash' in f['name'] for f in data['folders']))
             self.assertEqual(bw.stat().st_mode & 0o777,0o600)
             csvpath=root/'entries.csv'; export(kp,csvpath,'CSV only'); self.assertEqual(len(list(csv.DictReader(io.StringIO(csvpath.read_text())))),1)
             with self.assertRaises(FileExistsError): export(kp,bw,'Bitwarden JSON')
+    def test_ambiguous_paths_and_note(self):
+        kp=fixture()
+        root=kp.tree.find('Root/Group')
+        def add(parent,name,n):
+            g=etree.SubElement(parent,'Group')
+            etree.SubElement(g,'UUID').text=base64.b64encode(uuid.UUID(int=n).bytes).decode()
+            etree.SubElement(g,'Name').text=name
+            return g
+        a=add(root,'Same',10); b=add(root,'Same',11)
+        add(a,'Child',12); add(b,'Child',13)
+        add(root,'Work/Empty',14); add(root,'Work%2FEmpty',15); add(root,'',16)
+        e=etree.SubElement(a,'Entry'); etree.SubElement(e,'UUID').text=base64.b64encode(uuid.UUID(int=17).bytes).decode()
+        for key,val in [('Title','Note'),('Notes','synthetic text')]:
+            field=etree.SubElement(e,'String'); etree.SubElement(field,'Key').text=key; etree.SubElement(field,'Value').text=val
+        with tempfile.TemporaryDirectory() as d:
+            target=Path(d)/'x.json'; export(kp,target,'Bitwarden JSON'); data=json.loads(target.read_text())
+            names=[f['name'] for f in data['folders']]
+            self.assertEqual(len(names),len(set(names)))
+            self.assertIn('Database/Work%2FEmpty',names)
+            self.assertIn('Database/Work%252FEmpty',names)
+            self.assertIn('Database/%00',names)
+            self.assertEqual(sum('/Same~' in name and name.endswith('/Child') for name in names),2)
+            note=next(i for i in data['items'] if i['name']=='Note')
+            self.assertEqual(note['type'],2); self.assertNotIn('login',note)
+
     def test_no_entries(self):
         with tempfile.TemporaryDirectory() as d:
             target=Path(d)/'empty.json'; export(fixture(False),target,'Bitwarden JSON'); data=json.loads(target.read_text())

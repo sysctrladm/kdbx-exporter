@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2 — hardening (source candidate; native CI pending)
+
+- Escape ambiguous Bitwarden folder names and disambiguate duplicate siblings by UUID.
+- Map notes-only entries to secure notes in Bitwarden JSON; retain unmapped raw OTP fields.
+- Stage and atomically publish output without overwriting files; clean up on normal errors.
+- Index entries by UUID, avoid full group-tree metadata clones and skip entry hydration for Groups CSV.
+- Wipe extracted rows and attachments on drop; provide safe error categories.
+- Derive release version from Cargo.toml, verify tag and lockfile, pin action SHAs and enable PR builds.
+- Add synthetic and native regression cases; actual macOS builds and destination imports remain unverified.
+
 ## 1.0.1 — group-export fix (pending CI validation)
 
 - Export every group independently of login entries via Groups CSV and Complete ZIP groups.csv.

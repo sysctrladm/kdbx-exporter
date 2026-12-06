@@ -11,7 +11,7 @@ private struct ExportFormat: Identifiable, Hashable {
     static let all = [
         Self(id: "CSV only", title: "Universal CSV", ext: "csv", detail: "Active entries, custom fields, OTP and occupied group paths. For empty groups, use Complete archive."),
         Self(id: "Apple Passwords", title: "Apple Passwords", ext: "csv", detail: "Login details and supported TOTP secrets. KeePass groups are not imported by this CSV."),
-        Self(id: "Bitwarden JSON", title: "Bitwarden JSON (with folders)", ext: "json", detail: "Active logins and all active folders, including empty and nested folders."),
+        Self(id: "Bitwarden JSON", title: "Bitwarden JSON (with folders)", ext: "json", detail: "Active items and all active folders, including empty and nested folders."),
         Self(id: "Bitwarden", title: "Bitwarden CSV", ext: "csv", detail: "Logins and occupied folder paths only."),
         Self(id: "Groups CSV", title: "Groups CSV", ext: "csv", detail: "All group names, UUIDs and hierarchy, including empty and recycled groups. No password entries."),
         Self(id: "1Password", title: "1Password", ext: "csv", detail: "Login CSV for manual column mapping; KeePass groups are not included."),
@@ -130,7 +130,7 @@ private struct ExportView: View {
             Button("Continue") { saveAndExport() }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("The export contains readable passwords and OTP secrets. Complete archives and JSON can also contain historical and deleted entries. Save privately, keep the encrypted original, and delete the export after migration. Do not open CSV files in a spreadsheet.")
+            Text("The export contains readable passwords and OTP secrets. Complete archives and JSON can also contain historical and deleted entries. Save privately on a local filesystem, keep the encrypted original, and delete the export after migration. Interrupted exports may leave a hidden private staging folder. Do not open CSV files in a spreadsheet.")
         }
     }
 

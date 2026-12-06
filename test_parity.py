@@ -107,6 +107,19 @@ with tempfile.TemporaryDirectory() as d:
         if ext=='csv': assert any(r['name']=='Empty child' for r in rows(out.read_bytes()))
         else:
             content=json.loads(out.read_bytes()); assert content['items']==[] and any(f['name'].endswith('/Empty parent/Empty child') for f in content['folders'])
+    # Distinct sibling UUIDs and reserved characters must not collapse folders.
+    edge_db=root/'edge.kdbx'; k=create_database(str(edge_db),password=pw)
+    left=k.add_group(k.root_group,'Same'); right=k.add_group(k.root_group,'Same')
+    k.add_group(left,'Child'); k.add_group(right,'Child')
+    k.add_group(k.root_group,'A/B'); k.add_group(k.root_group,'A%2FB')
+    k.add_entry(left,'Note','','',notes='synthetic note'); k.save()
+    k=PyKeePass(str(edge_db),password=pw)
+    out=root/'edge.json'; ref=root/'edge-reference.json'; export(k,ref,'Bitwarden JSON');run(edge_db,out,'Bitwarden JSON',pw)
+    actual=json.loads(out.read_text()); assert actual==json.loads(ref.read_text())
+    names=[f['name'] for f in actual['folders']]; assert len(names)==len(set(names))
+    assert any(n.endswith('/A%2FB') for n in names) and any(n.endswith('/A%252FB') for n in names)
+    assert actual['items'][0]['type']==2
+    assert not list(root.glob('.kdbx-export-*'))
     wrong=root/'wrong.csv';run(source,wrong,'CSV only','wrong',keyfile,ok=False);assert not wrong.exists()
     existing=root/'exists.csv';existing.write_text('do not overwrite');run(source,existing,'CSV only',pw,keyfile,ok=False);assert existing.read_text()=='do not overwrite'
     assert hashlib.sha256(source.read_bytes()).digest()==before

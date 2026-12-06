@@ -197,20 +197,40 @@ def groups_csv(groups):
     return stream.getvalue().encode('utf-8')
 
 
-def bitwarden_json(active, groups):
-    def bw_id(raw):
-        return str(uuid.UUID(bytes=base64.b64decode(raw, validate=True)))
-    folders, ids, items = [], {}, []
-    for g in groups:
-        if g['recycled']:
-            continue
-        if g['uuid'] in ids:
+def bw_id(raw):
+    return str(uuid.UUID(bytes=base64.b64decode(raw, validate=True)))
+
+
+def bitwarden_paths(groups):
+    from collections import Counter
+    active = [g for g in groups if not g['recycled']]
+    counts = Counter((g['parent_uuid'], g['path'][-1]) for g in active)
+    paths = {}
+    for g in active:
+        raw, parent, name = g['uuid'], g['parent_uuid'], g['path'][-1]
+        segment = name.replace('%','%25').replace('/','%2F').replace('~','%7E') or '%00'
+        if counts[parent, name] > 1:
+            segment += '~' + bw_id(raw)
+        if raw in paths:
             raise ValueError('Duplicate group UUID')
-        ids[g['uuid']] = bw_id(g['uuid'])
-        folders.append({'id':ids[g['uuid']], 'name':'/'.join(g['path'])})
+        paths[raw] = paths[parent] + '/' + segment if parent else segment
+    return paths
+
+
+def bitwarden_json(active, groups):
+    paths = bitwarden_paths(groups)
+    folders = [{'id':bw_id(g['uuid']), 'name':paths[g['uuid']]} for g in groups if not g['recycled']]
+    items = []
     for r in active:
-        fields = [{'name':v['key'],'value':v['value'],'type':1} for v in json.loads(r['custom_fields_json']) if v['key'] not in ('otp','OTP')]
-        items.append({'id':bw_id(r['uuid']), 'organizationId':None, 'folderId':ids[r['group_uuid']], 'type':1, 'reprompt':0, 'name':r['name'], 'notes':r['notes'], 'favorite':False, 'fields':fields, 'login':{'uris':[{'match':None,'uri':r['url']}] if r['url'] else [], 'username':r['username'], 'password':r['password'], 'totp':r['totp']}, 'collectionIds':None})
+        custom = json.loads(r['custom_fields_json'])
+        fields = [{'name':v['key'],'value':v['value'],'type':1} for v in custom if v['key'] not in ('otp','OTP') or v['value'] != r['totp']]
+        note_only = bool(r['notes']) and not any(r[k] for k in ('url','username','password','otp','totp','hotp')) and not custom
+        item = {'id':bw_id(r['uuid']), 'organizationId':None, 'folderId':bw_id(r['group_uuid']), 'type':2 if note_only else 1, 'reprompt':0, 'name':r['name'], 'notes':r['notes'], 'favorite':False, 'fields':fields, 'collectionIds':None}
+        if note_only:
+            item['secureNote'] = {'type':0}
+        else:
+            item['login'] = {'uris':[{'match':None,'uri':r['url']}] if r['url'] else [], 'username':r['username'], 'password':r['password'], 'totp':r['totp']}
+        items.append(item)
     return {'encrypted':False,'folders':folders,'items':items}
 
 
@@ -252,7 +272,7 @@ def export(kp, path, mode):
             elif mode == 'XML':
                 stream.write(etree.tostring(kp.tree, encoding='UTF-8', xml_declaration=True))
             else:
-                stream.write(destination_csv(active, mode))
+                stream.write(destination_csv(active, mode, bitwarden_paths(groups) if mode == "Bitwarden" else None))
     except BaseException:
         try:
             os.unlink(path)
@@ -292,7 +312,7 @@ FORMATS = {
     'XML': ('xml', 'XML — decoded payload; KDBX4 binaries may be separate'),
 }
 
-def destination_csv(rows, mode):
+def destination_csv(rows, mode, paths=None):
     output = io.StringIO(newline='')
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
     if mode == 'Apple Passwords':
@@ -304,8 +324,8 @@ def destination_csv(rows, mode):
         for r in rows:
             custom = json.loads(r['custom_fields_json'])
             # Bitwarden text fields cannot losslessly encode newlines; ZIP preserves them.
-            pairs = '\n'.join(a['key'] + ': ' + a['value'] for a in custom if a['key'] not in ('otp','OTP'))
-            writer.writerow([r['group'],'','login',r['name'],r['notes'],pairs,'',r['url'],r['username'],r['password'],r['totp']])
+            pairs = '\n'.join(a['key'] + ': ' + a['value'] for a in custom if a['key'] not in ('otp','OTP') or a['value'] != r['totp'])
+            writer.writerow([paths[r['group_uuid']] if paths is not None else r['group'],'','login',r['name'],r['notes'],pairs,'',r['url'],r['username'],r['password'],r['totp']])
     elif mode == '1Password':
         writer.writerow(['Title','Website','Username','Password','Notes','One-time password'])
         for r in rows:
