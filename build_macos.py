@@ -1,8 +1,26 @@
 """CI-only builder. The DMG contains a single Swift/Rust executable, not Python."""
-import json, os, pathlib, plistlib, shutil, subprocess, sys, re
+import json, os, pathlib, plistlib, shutil, subprocess, sys, re, time
 P=pathlib.Path
 
 def run(*args): subprocess.run([str(a) for a in args],check=True)
+
+# DiskImages may briefly hold a newly created image on hosted macOS runners.
+# Never publish an image that has not passed hdiutil verify.
+def verify_dmg(dmg):
+    dmg = P(dmg).resolve(strict=True)
+    if not dmg.is_file() or dmg.stat().st_size == 0:
+        raise RuntimeError(f'Missing or empty disk image: {dmg}')
+    delays = (2, 4, 8, 16)
+    for attempt in range(len(delays) + 1):
+        try:
+            run('hdiutil', 'verify', dmg)
+            return
+        except subprocess.CalledProcessError:
+            if attempt == len(delays):
+                raise
+            print(f'::warning::DMG verification attempt {attempt + 1} failed; retrying in {delays[attempt]} seconds', flush=True)
+            time.sleep(delays[attempt])
+
 arch, version=sys.argv[1:3]
 assert arch in ('arm64','x86_64') and re.fullmatch(r'\d+\.\d+\.\d+',version)
 assert subprocess.check_output(['uname','-m'],text=True).strip()==arch
@@ -42,6 +60,6 @@ run('file',executable);run('otool','-L',executable)
 run(sys.executable,'test_parity.py',executable)
 output=P('output');output.mkdir(exist_ok=True);stage=P('build/dmg-stage');stage.mkdir(parents=True,exist_ok=True)
 run('ditto',app,stage/app.name);(stage/'Applications').symlink_to('/Applications');shutil.copy('SECURITY.md',stage/'Read before exporting.txt')
-dmg=output/f'KDBX-Exporter-{version}-{arch}.dmg';run('hdiutil','create','-volname','KDBX Exporter','-srcfolder',stage,'-format','UDZO','-imagekey','zlib-level=9','-ov',dmg);run('hdiutil','verify',dmg)
+dmg=output/f'KDBX-Exporter-{version}-{arch}.dmg';run('hdiutil','create','-volname','KDBX Exporter','-srcfolder',stage,'-format','UDZO','-imagekey','zlib-level=9','-ov',dmg);verify_dmg(dmg)
 shutil.copy('Cargo.lock',output/f'Cargo-{arch}.lock');(output/f'dependencies-{arch}.txt').write_text(subprocess.check_output(['cargo','tree','--locked'],text=True))
 print(f'App binary: {executable.stat().st_size:,} bytes; compressed DMG: {dmg.stat().st_size:,} bytes')
